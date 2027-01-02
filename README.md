@@ -19,7 +19,7 @@ teammate, and get a quick snapshot of your organization.
 
 <br />
 
-[Features](#-features) · [Get started](#-get-started) · [API](#-api-at-a-glance) · [Project layout](#-project-layout)
+[Features](#-features) · [Get started](#-get-started) · [API](#-api-at-a-glance) · [Project layout](#-project-layout) · [🧭 Beginner project guide](docs/PROJECT_GUIDE.md)
 
 </div>
 
