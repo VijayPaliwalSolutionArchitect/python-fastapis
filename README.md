@@ -68,12 +68,12 @@ From the repository root:
 
 ```powershell
 uv sync
-uv run fastapi dev
+uv run fastapi dev --port 8080
 ```
 
-The API starts at `http://127.0.0.1:8000`. FastAPI creates the database tables
+The API starts at `http://127.0.0.1:8080`. FastAPI creates the database tables
 on startup. Browse the interactive API docs at
-[`http://127.0.0.1:8000/docs`](http://127.0.0.1:8000/docs).
+[`http://127.0.0.1:8080/docs`](http://127.0.0.1:8080/docs).
 
 ### 2. Start the dashboard
 
@@ -87,7 +87,8 @@ npm run dev
 
 Open the Vite URL shown in the terminal (typically
 [`http://localhost:5173`](http://localhost:5173)). Vite proxies `/api` requests
-to `http://127.0.0.1:8000` during development.
+to `http://127.0.0.1:8080` during development. Set `VITE_API_PROXY_TARGET` in
+the frontend environment if your API runs on a different port.
 
 To use a different API base URL, set `VITE_API_URL` in the frontend environment.
 The backend database URL can be set with `DATABASE_URL`; by default it uses

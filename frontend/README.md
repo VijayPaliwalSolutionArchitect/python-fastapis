@@ -11,8 +11,9 @@ npm install
 npm run dev
 ```
 
-By default, Vite forwards `/api` requests to `http://127.0.0.1:8000`. Set
-`VITE_API_URL` to a different API base URL when needed.
+By default, Vite forwards `/api` requests to `http://127.0.0.1:8080`. Set
+`VITE_API_PROXY_TARGET` (for example, `http://127.0.0.1:8000`) to change the
+development proxy target. Set `VITE_API_URL` to use a direct API base URL.
 
 ## Checks
 

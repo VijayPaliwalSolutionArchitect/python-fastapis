@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import {
   Activity,
+  AlertCircle,
   ArrowDownUp,
   BriefcaseBusiness,
   Building2,
   Check,
+  CheckCircle2,
   ChevronDown,
   CircleHelp,
   Filter,
@@ -35,6 +38,9 @@ type Employee = {
 }
 
 type EmployeeForm = Omit<Employee, 'id' | 'salary'> & { salary: string }
+type FormField = keyof EmployeeForm
+type FormErrors = Partial<Record<FormField, string>>
+type ToastMessage = { message: string; type: 'success' | 'error' }
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '')
 
@@ -48,20 +54,34 @@ const emptyForm: EmployeeForm = {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-      ...init?.headers,
-    },
-  })
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...init?.headers,
+      },
+    })
+  } catch {
+    throw new Error('Could not reach the API. Check that the backend is running and the Vite proxy target is correct.')
+  }
 
   if (!response.ok) {
     let message = `Request failed (${response.status})`
     try {
-      const body = await response.json() as { detail?: string | { msg?: string }[] }
+      const body = await response.json() as { detail?: string | { loc?: string[]; msg?: string }[] }
       if (typeof body.detail === 'string') message = body.detail
-      else if (Array.isArray(body.detail)) message = body.detail.map((item) => item.msg).filter(Boolean).join(', ')
+      else if (Array.isArray(body.detail)) {
+        message = body.detail
+          .map((item) => {
+            const field = item.loc?.at(-1)
+            const fieldName = field && field !== 'body' ? `${field}: ` : ''
+            return item.msg ? `${fieldName}${item.msg}` : ''
+          })
+          .filter(Boolean)
+          .join(' ')
+      }
     } catch {
       // Keep the HTTP status message when the server does not return JSON.
     }
@@ -71,6 +91,40 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
+}
+
+function validateEmployee(form: EmployeeForm): FormErrors {
+  const errors: FormErrors = {}
+  const name = form.name.trim()
+  const email = form.email.trim()
+  const department = form.department.trim()
+  const role = form.role.trim()
+  const salary = form.salary.trim()
+
+  if (!name) errors.name = 'Enter the employee’s full name.'
+  else if (name.length < 5) errors.name = 'Use at least 5 characters.'
+  else if (name.length > 50) errors.name = 'Keep the name under 50 characters.'
+
+  if (!email) errors.email = 'Enter an email address.'
+  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = 'Enter a valid email address.'
+
+  if (!department) errors.department = 'Enter a department.'
+  else if (department.length < 4) errors.department = 'Use at least 4 characters.'
+  else if (department.length > 50) errors.department = 'Keep the department under 50 characters.'
+
+  if (!role) errors.role = 'Enter a job title.'
+  else if (role.length < 5) errors.role = 'Use at least 5 characters.'
+  else if (role.length > 50) errors.role = 'Keep the job title under 50 characters.'
+
+  if (!salary) errors.salary = 'Enter an annual salary.'
+  else {
+    const salaryValue = Number(salary)
+    const [wholePart, fractionalPart = ''] = salary.split('.')
+    if (!Number.isFinite(salaryValue) || salaryValue <= 0) errors.salary = 'Enter a salary greater than zero.'
+    else if (wholePart.length > 8 || fractionalPart.length > 2) errors.salary = 'Use up to 8 whole digits and 2 decimal places.'
+  }
+
+  return errors
 }
 
 function initials(name: string) {
@@ -93,10 +147,13 @@ function App() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<Employee | null>(null)
   const [form, setForm] = useState<EmployeeForm>(emptyForm)
+  const [fieldErrors, setFieldErrors] = useState<FormErrors>({})
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [toast, setToast] = useState<ToastMessage | null>(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const initialLoadStarted = useRef(false)
   const searchInput = useRef<HTMLInputElement>(null)
 
@@ -122,10 +179,22 @@ function App() {
   }, [loadEmployees])
 
   useEffect(() => {
-    if (!notice) return
-    const timer = window.setTimeout(() => setNotice(''), 3500)
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 4500)
     return () => window.clearTimeout(timer)
-  }, [notice])
+  }, [toast])
+
+  useEffect(() => {
+    function closeDialog(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setDialogOpen(false)
+        if (!deleting) setDeleteTarget(null)
+      }
+    }
+
+    window.addEventListener('keydown', closeDialog)
+    return () => window.removeEventListener('keydown', closeDialog)
+  }, [deleting])
 
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
@@ -163,9 +232,20 @@ function App() {
   const departmentsCount = new Set(employees.map((employee) => employee.department)).size
   const payroll = employees.reduce((total, employee) => total + Number(employee.salary || 0), 0)
 
+  function showToast(message: string, type: ToastMessage['type'] = 'success') {
+    setToast({ message, type })
+  }
+
+  function updateField<K extends FormField>(field: K, value: EmployeeForm[K]) {
+    setForm((current) => ({ ...current, [field]: value }))
+    setFieldErrors((current) => ({ ...current, [field]: undefined }))
+    setFormError('')
+  }
+
   function openCreateDialog() {
     setEditing(null)
     setForm(emptyForm)
+    setFieldErrors({})
     setFormError('')
     setDialogOpen(true)
   }
@@ -180,16 +260,31 @@ function App() {
       salary: String(employee.salary),
       is_active: employee.is_active,
     })
+    setFieldErrors({})
     setFormError('')
     setDialogOpen(true)
   }
 
-  async function saveEmployee(event: React.FormEvent<HTMLFormElement>) {
+  async function saveEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setSaving(true)
     setError('')
+    const validationErrors = validateEmployee(form)
+    setFieldErrors(validationErrors)
+    if (Object.keys(validationErrors).length > 0) {
+      event.currentTarget.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus()
+      return
+    }
+
+    setSaving(true)
     setFormError('')
-    const payload = { ...form, salary: Number(form.salary) }
+    const payload = {
+      ...form,
+      name: form.name.trim(),
+      email: form.email.trim(),
+      department: form.department.trim(),
+      role: form.role.trim(),
+      salary: Number(form.salary),
+    }
     try {
       if (editing) {
         const updated = await request<Employee>(`/employees/${editing.id}`, {
@@ -198,7 +293,7 @@ function App() {
         })
         setEmployees((current) => current.map((employee) => employee.id === updated.id ? updated : employee))
         setApiConnected(true)
-        setNotice('Employee details updated.')
+        showToast('Employee details updated.')
       } else {
         const created = await request<Employee>('/employees/', {
           method: 'POST',
@@ -206,7 +301,7 @@ function App() {
         })
         setEmployees((current) => [created, ...current])
         setApiConnected(true)
-        setNotice('Employee added to your team.')
+        showToast('Employee added to your team.')
       }
       setDialogOpen(false)
     } catch (saveError) {
@@ -216,16 +311,20 @@ function App() {
     }
   }
 
-  async function deleteEmployee(employee: Employee) {
-    if (!window.confirm(`Remove ${employee.name} from the team? This cannot be undone.`)) return
+  async function deleteEmployee() {
+    if (!deleteTarget) return
     setError('')
+    setDeleting(true)
     try {
-      await request<void>(`/employees/${employee.id}`, { method: 'DELETE' })
-      setEmployees((current) => current.filter((item) => item.id !== employee.id))
+      await request<void>(`/employees/${deleteTarget.id}`, { method: 'DELETE' })
+      setEmployees((current) => current.filter((item) => item.id !== deleteTarget.id))
       setApiConnected(true)
-      setNotice(`${employee.name} was removed.`)
+      showToast(`${deleteTarget.name} was removed.`)
+      setDeleteTarget(null)
     } catch (deleteError) {
-      setError(deleteError instanceof Error ? deleteError.message : 'Unable to delete employee.')
+      showToast(deleteError instanceof Error ? deleteError.message : 'Unable to delete employee.', 'error')
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -331,7 +430,9 @@ function App() {
 
             {error && (
               <div className="error-banner" role="alert">
-                <span>{error}</span>
+                <AlertCircle size={18} />
+                <span className="error-copy">{error}</span>
+                <button className="retry-button" onClick={() => void loadEmployees()}>Try again</button>
                 <button onClick={() => setError('')} aria-label="Dismiss error"><X size={17} /></button>
               </div>
             )}
@@ -365,7 +466,7 @@ function App() {
                         <td>
                           <div className="row-actions">
                             <button onClick={() => openEditDialog(employee)} aria-label={`Edit ${employee.name}`} title="Edit"><Pencil size={15} /></button>
-                            <button className="delete-action" onClick={() => void deleteEmployee(employee)} aria-label={`Delete ${employee.name}`} title="Delete"><Trash2 size={15} /></button>
+                            <button className="delete-action" onClick={() => setDeleteTarget(employee)} aria-label={`Delete ${employee.name}`} title="Delete"><Trash2 size={15} /></button>
                           </div>
                         </td>
                       </tr>
@@ -388,14 +489,14 @@ function App() {
               <div><span className="dialog-kicker">{editing ? 'MAKE IT OFFICIAL' : 'GROWING TOGETHER'}</span><h2 id="dialog-title">{editing ? 'Edit employee' : 'Add to your team'}</h2><p>{editing ? 'Keep their details current.' : 'Add someone wonderful to your directory.'}</p></div>
               <button className="dialog-close" onClick={() => setDialogOpen(false)} aria-label="Close dialog"><X size={19} /></button>
             </div>
-            <form onSubmit={saveEmployee}>
-              {formError && <div className="error-banner form-error" role="alert"><span>{formError}</span><button type="button" onClick={() => setFormError('')} aria-label="Dismiss error"><X size={17} /></button></div>}
+            <form onSubmit={saveEmployee} noValidate>
+              {formError && <div className="form-alert" role="alert"><AlertCircle size={18} /><span>{formError}</span><button type="button" onClick={() => setFormError('')} aria-label="Dismiss error"><X size={16} /></button></div>}
               <div className="form-grid">
-                <label className="form-field full-field"><span>Full name</span><input required minLength={5} maxLength={50} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. Alex Morgan" autoFocus /></label>
-                <label className="form-field full-field"><span>Email address</span><input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="alex@company.com" /></label>
-                <label className="form-field"><span>Department</span><input required minLength={4} maxLength={50} value={form.department} onChange={(event) => setForm({ ...form, department: event.target.value })} placeholder="e.g. Design" /></label>
-                <label className="form-field"><span>Job title</span><input required minLength={5} maxLength={50} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })} placeholder="e.g. Product Designer" /></label>
-                <label className="form-field full-field"><span>Annual salary <small>USD</small></span><div className="currency-input"><span>$</span><input required type="number" min="0.01" step="0.01" value={form.salary} onChange={(event) => setForm({ ...form, salary: event.target.value })} placeholder="75,000" /></div></label>
+                <label className={`form-field full-field ${fieldErrors.name ? 'has-error' : ''}`}><span>Full name</span><input id="employee-name" name="name" aria-invalid={Boolean(fieldErrors.name)} aria-describedby={fieldErrors.name ? 'employee-name-error' : undefined} value={form.name} onChange={(event) => updateField('name', event.target.value)} placeholder="e.g. Alex Morgan" autoFocus />{fieldErrors.name && <small className="field-error" id="employee-name-error">{fieldErrors.name}</small>}</label>
+                <label className={`form-field full-field ${fieldErrors.email ? 'has-error' : ''}`}><span>Email address</span><input id="employee-email" name="email" type="email" aria-invalid={Boolean(fieldErrors.email)} aria-describedby={fieldErrors.email ? 'employee-email-error' : undefined} value={form.email} onChange={(event) => updateField('email', event.target.value)} placeholder="alex@company.com" />{fieldErrors.email && <small className="field-error" id="employee-email-error">{fieldErrors.email}</small>}</label>
+                <label className={`form-field ${fieldErrors.department ? 'has-error' : ''}`}><span>Department</span><input id="employee-department" name="department" aria-invalid={Boolean(fieldErrors.department)} aria-describedby={fieldErrors.department ? 'employee-department-error' : undefined} value={form.department} onChange={(event) => updateField('department', event.target.value)} placeholder="e.g. Design" />{fieldErrors.department && <small className="field-error" id="employee-department-error">{fieldErrors.department}</small>}</label>
+                <label className={`form-field ${fieldErrors.role ? 'has-error' : ''}`}><span>Job title</span><input id="employee-role" name="role" aria-invalid={Boolean(fieldErrors.role)} aria-describedby={fieldErrors.role ? 'employee-role-error' : undefined} value={form.role} onChange={(event) => updateField('role', event.target.value)} placeholder="e.g. Product Designer" />{fieldErrors.role && <small className="field-error" id="employee-role-error">{fieldErrors.role}</small>}</label>
+                <label className={`form-field full-field ${fieldErrors.salary ? 'has-error' : ''}`}><span>Annual salary <small>USD</small></span><div className="currency-input"><span>$</span><input id="employee-salary" name="salary" type="text" inputMode="decimal" aria-invalid={Boolean(fieldErrors.salary)} aria-describedby={fieldErrors.salary ? 'employee-salary-error' : undefined} value={form.salary} onChange={(event) => updateField('salary', event.target.value)} placeholder="75,000" /></div>{fieldErrors.salary && <small className="field-error" id="employee-salary-error">{fieldErrors.salary}</small>}</label>
                 {editing && <label className="active-toggle"><input type="checkbox" checked={form.is_active} onChange={(event) => setForm({ ...form, is_active: event.target.checked })} /><span className="toggle-track" /><span>Active employee</span></label>}
               </div>
               <div className="dialog-actions"><button type="button" className="cancel-button" onClick={() => setDialogOpen(false)}>Cancel</button><button type="submit" className="primary-button" disabled={saving}>{saving ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />}{editing ? 'Save changes' : 'Add employee'}</button></div>
@@ -404,7 +505,18 @@ function App() {
         </div>
       )}
 
-      {notice && <div className="toast" role="status"><span className="toast-check"><Check size={14} /></span>{notice}</div>}
+      {deleteTarget && (
+        <div className="dialog-backdrop confirm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !deleting) setDeleteTarget(null) }}>
+          <section className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-description">
+            <div className="confirm-icon"><Trash2 size={21} /></div>
+            <h2 id="delete-title">Remove this teammate?</h2>
+            <p id="delete-description"><strong>{deleteTarget.name}</strong> will be removed from your directory. This action can’t be undone.</p>
+            <div className="confirm-actions"><button className="cancel-button" onClick={() => setDeleteTarget(null)} disabled={deleting}>Keep employee</button><button className="danger-button" onClick={() => void deleteEmployee()} disabled={deleting}>{deleting ? <LoaderCircle className="spin" size={16} /> : <Trash2 size={16} />}{deleting ? 'Removing…' : 'Remove employee'}</button></div>
+          </section>
+        </div>
+      )}
+
+      {toast && <div className={`toast toast-${toast.type}`} role={toast.type === 'error' ? 'alert' : 'status'}><span className="toast-icon">{toast.type === 'success' ? <CheckCircle2 size={20} /> : <AlertCircle size={20} />}</span><span className="toast-message">{toast.message}</span><button className="toast-close" onClick={() => setToast(null)} aria-label="Dismiss notification"><X size={16} /></button></div>}
     </div>
   )
 }
