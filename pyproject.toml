@@ -11,6 +11,7 @@ dependencies = [
     "fastapi[standard]>=0.170.9",
     "pydantic-settings",
     "python-dotenv",
+    "slowapi>=0.1.10",
     "sqlmodel>=0.0.69",
 ]
 

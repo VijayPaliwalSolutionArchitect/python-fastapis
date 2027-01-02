@@ -3,12 +3,12 @@ from pydantic import EmailStr
 from sqlmodel import Field as SQLField, SQLModel
 
 
-# Shared fields (SQLField) used by Create, Table, and Public response
+# Shared fields (SQLField) used by Create, Table, and Public response 
 class EmployeeBase(SQLModel):
-    name: str = SQLField(min_length=2, max_length=100)
+    name: str = SQLField(min_length=5, max_length=50)
     email: EmailStr = SQLField(unique=True, index=True)
-    department: str = SQLField(min_length=2, max_length=50)
-    role: str = SQLField(min_length=2, max_length=50)
+    department: str = SQLField(min_length=4, max_length=50)
+    role: str = SQLField(min_length=5, max_length=50)
     salary: Decimal = SQLField(gt=0, max_digits=10, decimal_places=2)
     is_active: bool = SQLField(default=True)
 
@@ -23,9 +23,15 @@ class EmployeeCreate(EmployeeBase):
     pass
 
 
-# Output returned by API (includes ALL EmployeeBase fields + id)
-class EmployeePublic(EmployeeBase):
+# Output returned by API. Existing rows may predate today's input constraints.
+class EmployeePublic(SQLModel):
     id: int
+    name: str
+    email: EmailStr
+    department: str
+    role: str
+    salary: Decimal
+    is_active: bool
 
 
 # Input when updating an employee (all fields optional)
@@ -36,3 +42,7 @@ class EmployeeUpdate(SQLModel):
     role: str | None = None
     salary: Decimal | None = None
     is_active: bool | None = None
+
+# Output when Deleting an employee (id needed)
+class EmployeeDelete(SQLModel):
+    id: int 

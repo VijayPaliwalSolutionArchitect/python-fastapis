@@ -1,8 +1,9 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
 from python_fastapi_crud.database import SessionDep
+from python_fastapi_crud.rate_limiting import limiter
 from python_fastapi_crud.models import (
     Employee,
     EmployeeCreate,
@@ -14,7 +15,13 @@ router = APIRouter(prefix="/employees", tags=["Employees"])
 
 
 @router.post("/", response_model=EmployeePublic, status_code=status.HTTP_201_CREATED)
-def create_employee(data: EmployeeCreate, session: SessionDep):
+@limiter.shared_limit("5/minute", scope="employee-api")
+def create_employee(
+    data: EmployeeCreate,
+    session: SessionDep,
+    request: Request,
+    response: Response,
+):
     employee = Employee.model_validate(data)
     session.add(employee)
     try:
@@ -27,12 +34,23 @@ def create_employee(data: EmployeeCreate, session: SessionDep):
 
 
 @router.get("/", response_model=list[EmployeePublic])
-def get_all_employees(session: SessionDep):
+@limiter.shared_limit("5/minute", scope="employee-api")
+def get_all_employees(
+    session: SessionDep,
+    request: Request,
+    response: Response,
+):
     return session.exec(select(Employee)).all()
 
 
 @router.get("/{employee_id}", response_model=EmployeePublic)
-def get_one_employee(employee_id: int, session: SessionDep):
+@limiter.shared_limit("5/minute", scope="employee-api")
+def get_one_employee(
+    employee_id: int,
+    session: SessionDep,
+    request: Request,
+    response: Response,
+):
     employee = session.get(Employee, employee_id)
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
@@ -40,7 +58,14 @@ def get_one_employee(employee_id: int, session: SessionDep):
 
 
 @router.patch("/{employee_id}", response_model=EmployeePublic)
-def update_employee(employee_id: int, data: EmployeeUpdate, session: SessionDep):
+@limiter.shared_limit("5/minute", scope="employee-api")
+def update_employee(
+    employee_id: int,
+    data: EmployeeUpdate,
+    session: SessionDep,
+    request: Request,
+    response: Response,
+):
     employee = session.get(Employee, employee_id)
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
@@ -58,7 +83,13 @@ def update_employee(employee_id: int, data: EmployeeUpdate, session: SessionDep)
 
 
 @router.delete("/{employee_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_employee(employee_id: int, session: SessionDep):
+@limiter.shared_limit("5/minute", scope="employee-api")
+def delete_employee(
+    employee_id: int,
+    session: SessionDep,
+    request: Request,
+    response: Response,
+):
     employee = session.get(Employee, employee_id)
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")

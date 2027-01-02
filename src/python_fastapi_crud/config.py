@@ -9,6 +9,5 @@ class Settings(BaseSettings):
     # Tells Pydantic to automatically read variables from the .env file at project root
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-
 # Single shared settings instance imported across the app
 settings = Settings()
